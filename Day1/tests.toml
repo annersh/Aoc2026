@@ -1,0 +1,5 @@
+[[test]]
+name = "Dag 1 - del 1"
+file = "test_input.txt"
+part1 = 186276
+part2 = 193050

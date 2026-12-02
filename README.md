@@ -9,7 +9,25 @@ Each day has a folder with `part1.py`, `part2.py`, `input.txt` and `test_input.t
 ```bash
 python main.py               # interactive menu
 python main.py run 1 2 -t    # day 1, part 2, test input
+python main.py test 2        # run the examples in Day2/tests.toml against their expected answers
+python main.py add-test 2    # paste a new example and its expected answers into tests.toml
 python main.py new 2         # create Day2/ from a template
 ```
+
+### Tests
+
+When a puzzle gives several examples, put them in `DayN/tests.toml`, one `[[test]]` per example:
+
+```toml
+[[test]]
+name = "Eksempel 1"
+input = '''
+...example input...
+'''
+part1 = 42        # expected answers; leave one out if you don't know it yet
+part2 = 17
+```
+
+Use `file = "test_input.txt"` instead of `input` to test against a file. Use `parts = [2]` to run only one part, which helps when an example only works for part 2. `python main.py test` with no day runs the tests for every day.
 
 Requires `rich`, `questionary` and `typer`.

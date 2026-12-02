@@ -1,0 +1,72 @@
+# CLAUDE.md
+
+## The one rule: never help with the puzzles
+
+This repo holds the user's own Advent of Code 2026 solutions. **Claude works only on the framework around them**, meaning `main.py`, input handling, tests, terminal output and docs. It never works on the puzzles themselves.
+
+That means:
+
+- Never write, complete, fix, optimise, review or debug code in `DayN/part1.py` / `DayN/part2.py`, not even "just a hint".
+- Never explain how to solve a puzzle, which algorithm or data structure to use, or why a solution gives the wrong answer.
+- Never work out or reveal answers. Don't compute expected test answers, don't read puzzle inputs or examples to reason about them, and don't fill in `part1`/`part2` values in `tests.toml`. The user enters those from the puzzle text.
+- Running the user's solutions to check that the *framework* works is fine. Commenting on what they return is not.
+- When checking framework features, use a throwaway day with dummy solutions (for example `sum(int(x) for x in data)`) that has nothing to do with any real puzzle, and delete it afterwards.
+- If the user asks for puzzle help, decline politely and remind them of this rule.
+
+The README says the same: the puzzle solutions are written by a human, and only the runner is AI-generated.
+
+## Layout
+
+```
+main.py            the runner (typer CLI + questionary menu + rich output)
+DayN/
+  part1.py         def solve(data): ...   (written by the user)
+  part2.py         def solve(data): ...
+  input.txt        real puzzle input
+  test_input.txt   one ad-hoc example input, used by `run --test`
+  tests.toml       any number of example inputs with expected answers
+```
+
+- Days run from 1 to 12 (`DAYS = range(1, 13)`).
+- Each part module may set `INPUT = "lines"` (default: a list of lines without newlines) or `INPUT = "text"` (the whole input as one string). Trailing newlines are always stripped.
+- Part modules are loaded fresh with `importlib` on every run (and for every test case), so module-level state doesn't leak between runs.
+
+## Commands
+
+```bash
+python main.py                 # interactive menu: day → part → input source (tests / test_input / input)
+python main.py run 3           # both parts, real input
+python main.py run 3 2 -t      # part 2, test_input.txt
+python main.py test 2          # every test in Day2/tests.toml (exit code 1 if any fail)
+python main.py test 2 1        # only part 1
+python main.py test            # every day that has a tests.toml
+python main.py add-test 2      # paste an example + expected answers, appended to tests.toml
+python main.py new 4           # scaffold Day4/ (never overwrites existing files)
+```
+
+Use the project venv: `.venv/bin/python` (Python 3.15, made with uv, no pyproject). Dependencies: `typer`, `rich`, `questionary`. `tomllib` is from the standard library.
+
+## tests.toml format
+
+```toml
+[[test]]
+name = "Eksempel 1"      # optional, defaults to "#n"
+input = '''
+...pasted example...
+'''                      # or: file = "test_input.txt" (relative to DayN/)
+part1 = 42               # optional expected answer
+part2 = "abc"            # optional expected answer
+parts = [2]              # optional; default = parts with an expected answer, else both
+```
+
+- An answer is compared as `str(answer).strip() == str(expected).strip()`, and `None` always fails.
+- Results: ✓ passed, ✗ wrong, 💥 crashed (with a traceback), • no expected answer (the answer is shown but not checked).
+- Strict validation: unknown keys, `[test]` instead of `[[test]]`, both or neither of `input`/`file`, and bad `parts` all raise `RunnerError` with a readable message.
+- `add-test` writes inputs as TOML literal strings (`'''`), and falls back to an escaped `"""` string if the input contains `'''`. Integer answers are written as numbers, everything else as strings.
+
+## Code conventions
+
+- User-facing terminal text is in **Norwegian** (bokmål). Code, comments and docstrings are in English.
+- `RunnerError` means a setup problem (missing file, no `solve`, bad `INPUT`, bad `tests.toml`) and is shown as a short red message. Any other exception comes from the user's code and is shown with a full traceback.
+- Anything user-controlled that is printed through rich (answers, test names, error messages) must go through `rich.markup.escape`, because otherwise text like `[1, 2]` or `[[test]]` disappears as markup.
+- Keep `README.md` in sync when commands change.
