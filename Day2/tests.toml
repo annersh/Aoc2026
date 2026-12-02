@@ -1,0 +1,34 @@
+# Tester for dag 2. Kjør:  python main.py test 2
+# Legg til nye:              python main.py add-test 2   (eller skriv dem inn her)
+#
+# Hver [[test]] er én input med forventede svar. Legg til så mange du vil.
+#   name  = "Eksempel 1"         valgfritt navn
+#   input = '''...'''            inputen limt rett inn (''' tar teksten bokstavelig)
+#   file  = "test_input.txt"     ... eller en fil i Day2/ i stedet for input
+#   part1 = 42                   forventet svar for del 1 (valgfritt)
+#   part2 = "abc"                forventet svar for del 2 (valgfritt)
+#   parts = [2]                  hvilke deler som kjøres. Standard: delene som har
+#                                forventet svar, eller begge hvis ingen har det.
+#
+# [[test]]
+# name = "Eksempel 1"
+# input = '''
+# 1 2 3
+# 4 5 6
+# '''
+# part1 = 42
+
+[[test]]
+name = "Dag 2"
+input = '''roygbv'''
+part1 = 11
+
+[[test]]
+name = "Dag 2"
+input = '''vbgyor'''
+part1 = 30
+
+[[test]]
+name = "Dag 2"
+input = '''vvvvvv'''
+part1 = 35
