@@ -20,15 +20,20 @@
 
 [[test]]
 name = "Dag 2"
-input = '''roygbv'''
-part1 = 11
-
-[[test]]
-name = "Dag 2"
 input = '''vbgyor'''
 part1 = 30
 
 [[test]]
 name = "Dag 2"
+input = '''roygbv'''
+part1 = 11
+
+[[test]]
+name = "Dag 2"
 input = '''vvvvvv'''
 part1 = 35
+
+[[test]]
+name = "Dag 2"
+input= '''vrvbvg'''
+part2= 33
