@@ -11,6 +11,8 @@ Each day lives in its own folder:
 
 A part file can set ``INPUT = "text"`` to get the whole input as one string.
 The default is ``INPUT = "lines"``, which gives a list of lines without newlines.
+Every function named ``solve`` or ``solve_<name>`` is a solution. All of them run
+side by side unless ``--variant <name>`` picks one.
 
 Usage:
     python main.py                 # interactive menu
@@ -53,6 +55,7 @@ PARTS = (1, 2)
 TESTS_FILE = "tests.toml"
 TEST_KEYS = {"name", "input", "file", "part1", "part2", "parts"}
 PART_FILE = re.compile(r"Day(\d+)[/\\]part(\d)\.py$")
+SOLVE_NAME = re.compile(r"solve(_\w+)?")  # solve, solve_2, solve_fast, ... are all solutions
 
 console = Console()
 install_rich_traceback(show_locals=False)
@@ -66,6 +69,7 @@ app = typer.Typer(
 PART_TEMPLATE = '''\
 # "lines" -> list of lines (no trailing newlines), "text" -> whole input as one string
 INPUT = "lines"
+# Want to compare solutions? Add solve_2(data), solve_fast(data), ... next to solve().
 
 
 def solve(data):
@@ -163,27 +167,45 @@ def load_part(day: int, part: int):
     spec = importlib.util.spec_from_file_location(f"day{day}_part{part}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    if not hasattr(module, "solve"):
-        raise RunnerError(f"{path.relative_to(ROOT)} mangler en solve(data)-funksjon")
+    if not find_variants(module):
+        raise RunnerError(f"{path.relative_to(ROOT)} mangler en solve(data)-funksjon (eller solve_<navn>)")
     return module
 
 
-def solve_text(day: int, part: int, text: str) -> tuple[Any, float, str]:
-    """Load a fresh copy of the part module and run solve() on ``text``."""
+def find_variants(module) -> list[str]:
+    """Names of the solutions in a part module: solve and solve_<anything>, in file order."""
+    return [
+        name for name, obj in vars(module).items()
+        if SOLVE_NAME.fullmatch(name) and callable(obj) and getattr(obj, "__module__", None) == module.__name__
+    ]
+
+
+def part_variants(day: int, part: int, wanted: Optional[str] = None) -> list[str]:
+    """The solutions to run for a part: all of them, or the one ``wanted`` names ("fast" or "solve_fast")."""
+    names = find_variants(load_part(day, part))
+    if wanted is None:
+        return names
+    chosen = [n for n in names if n in (wanted, f"solve_{wanted}")]
+    if not chosen:
+        raise RunnerError(f"Fant ingen løsning {wanted!r} i Day{day}/part{part}.py (har {', '.join(names)})")
+    return chosen
+
+
+def solve_text(day: int, part: int, text: str, variant: str = "solve") -> tuple[Any, float, str]:
+    """Load a fresh copy of the part module and run one of its solutions on ``text``."""
     module = load_part(day, part)
     mode = getattr(module, "INPUT", "lines")
     if mode not in ("lines", "text"):
         raise RunnerError(f'INPUT må være "lines" eller "text", ikke {mode!r}')
+    func = getattr(module, variant, None)
+    if not callable(func):
+        raise RunnerError(f"Day{day}/part{part}.py har ingen {variant}()")
     data = text.splitlines() if mode == "lines" else text
 
     start = time.perf_counter()
-    answer = module.solve(data)
+    answer = func(data)
     elapsed = time.perf_counter() - start
     return answer, elapsed, mode
-
-
-def run_part(day: int, part: int, test: bool) -> tuple[Any, float, str]:
-    return solve_text(day, part, get_input(day, test))
 
 
 def format_time(seconds: float) -> str:
@@ -194,37 +216,67 @@ def format_time(seconds: float) -> str:
     return f"{seconds:.2f} s"
 
 
-def run_and_show(day: int, parts: list[int], test: bool) -> None:
+def variants_or_error(day: int, part: int, wanted: Optional[str]) -> tuple[list[str], Optional[str]]:
+    """part_variants(), but returns (names, None) or ([], error markup) instead of raising."""
+    try:
+        return part_variants(day, part, wanted), None
+    except RunnerError as e:
+        return [], f"[red]{escape(str(e))}[/red]"
+    except Exception:
+        console.print(f"[red bold]Feil da Day{day}/part{part}.py ble lastet:[/red bold]")
+        console.print_exception()
+        return [], "[red]krasjet[/red]"
+
+
+def run_and_show(day: int, parts: list[int], test: bool, variant: Optional[str] = None) -> None:
     source = "test_input.txt" if test else "input.txt"
     path = input_path(day, test)
     if not path.exists():
         console.print(f"[red]Fant ikke {path.relative_to(ROOT)}[/red]")
         raise typer.Exit(1)
+    text = get_input(day, test)
 
+    rows = []  # (part, solution, answer markup, input mode, time)
+    disagree = []
+    for part in parts:
+        names, error = variants_or_error(day, part, variant)
+        if error:
+            rows.append((str(part), "", error, "", ""))
+            continue
+        answers = set()
+        for name in names:
+            with busy(f"Kjører dag {day}, del {part} ({name})…"):
+                try:
+                    answer, elapsed, mode = solve_text(day, part, text, name)
+                except RunnerError as e:
+                    rows.append((str(part), name, f"[red]{escape(str(e))}[/red]", "", ""))
+                    continue
+                except Exception:
+                    console.print(f"[red bold]Feil i dag {day}, del {part} ({name}):[/red bold]")
+                    console.print_exception()
+                    rows.append((str(part), name, "[red]krasjet[/red]", "", ""))
+                    continue
+            answers.add(str(answer))
+            shown = "[yellow]None – ikke løst ennå?[/yellow]" if answer is None else escape(str(answer))
+            rows.append((str(part), name, shown, mode, format_time(elapsed)))
+        if len(answers) > 1:
+            disagree.append(part)
+
+    show_variants = any(row[1] not in ("", "solve") for row in rows)
     table = Table(show_header=True, header_style="bold", expand=False)
     table.add_column("Del", justify="center")
+    if show_variants:
+        table.add_column("Løsning")
     table.add_column("Svar", style="bold green")
     table.add_column("Input", style="dim")
     table.add_column("Tid", justify="right", style="cyan")
-
-    for part in parts:
-        with busy(f"Kjører dag {day}, del {part}…"):
-            try:
-                answer, elapsed, mode = run_part(day, part, test)
-            except RunnerError as e:
-                table.add_row(str(part), f"[red]{escape(str(e))}[/red]", "", "")
-                continue
-            except Exception:
-                console.print(f"[red bold]Feil i dag {day}, del {part}:[/red bold]")
-                console.print_exception()
-                table.add_row(str(part), "[red]krasjet[/red]", "", "")
-                continue
-
-        shown = "[yellow]None – ikke løst ennå?[/yellow]" if answer is None else escape(str(answer))
-        table.add_row(str(part), shown, mode, format_time(elapsed))
+    for part, name, shown, mode, elapsed in rows:
+        table.add_row(part, *([name] if show_variants else []), shown, mode, elapsed)
 
     title = f"🎄 Dag {day}" + ("  [yellow](test)[/yellow]" if test else "")
     console.print(Panel(table, title=title, subtitle=source, border_style="green", expand=False))
+    for part in disagree:
+        console.print(f"[yellow]⚠ Løsningene for del {part} gir ulike svar.[/yellow]")
 
 
 # ---------------------------------------------------------------- tests --
@@ -312,8 +364,8 @@ def answers_match(answer: Any, expected: Any) -> bool:
     return answer is not None and str(answer).strip() == str(expected).strip()
 
 
-def run_tests(day: int, only_part: Optional[int] = None) -> TestSummary:
-    """Run every test for a day, print a table and return the counts."""
+def run_tests(day: int, only_part: Optional[int] = None, variant: Optional[str] = None) -> TestSummary:
+    """Run every test (with every solution) for a day, print a table and return the counts."""
     summary = TestSummary()
     rel = tests_path(day).relative_to(ROOT)
     try:
@@ -332,42 +384,58 @@ def run_tests(day: int, only_part: Optional[int] = None) -> TestSummary:
         )
         return summary
 
-    table = Table(show_header=True, header_style="bold", expand=False)
-    table.add_column("", justify="center")
-    table.add_column("Test")
-    table.add_column("Del", justify="center")
-    table.add_column("Svar", style="bold")
-    table.add_column("Forventet", style="dim")
-    table.add_column("Tid", justify="right", style="cyan")
+    rows = []  # (status, test, part, solution, answer, expected, time)
+    variants = {}
+    for part in sorted({p for _, p in jobs}):
+        variants[part], error = variants_or_error(day, part, variant)
+        if error:
+            summary.failed += 1
+            rows.append(("💥", "", str(part), "", error, "", ""))
 
     for case, part in jobs:
         expected = case.expected.get(part)
         shown_expected = "–" if expected is None else escape(str(expected))
-        with busy(f"Dag {day}, del {part}: {case.name}…"):
-            try:
-                answer, elapsed, _ = solve_text(day, part, case.text)
-            except RunnerError as e:
-                summary.failed += 1
-                table.add_row("💥", escape(case.name), str(part), f"[red]{escape(str(e))}[/red]", shown_expected, "")
-                continue
-            except Exception:
-                console.print(f"[red bold]Feil i dag {day}, del {part}, test {escape(repr(case.name))}:[/red bold]")
-                console.print_exception()
-                summary.failed += 1
-                table.add_row("💥", escape(case.name), str(part), "[red]krasjet[/red]", shown_expected, "")
-                continue
+        for name in variants[part]:
+            cells = (escape(case.name), str(part), name)
+            with busy(f"Dag {day}, del {part}, {name}: {case.name}…"):
+                try:
+                    answer, elapsed, _ = solve_text(day, part, case.text, name)
+                except RunnerError as e:
+                    summary.failed += 1
+                    rows.append(("💥", *cells, f"[red]{escape(str(e))}[/red]", shown_expected, ""))
+                    continue
+                except Exception:
+                    console.print(f"[red bold]Feil i dag {day}, del {part} ({name}), "
+                                  f"test {escape(repr(case.name))}:[/red bold]")
+                    console.print_exception()
+                    summary.failed += 1
+                    rows.append(("💥", *cells, "[red]krasjet[/red]", shown_expected, ""))
+                    continue
 
-        shown = escape(str(answer))
-        if expected is None:
-            summary.unchecked += 1
-            status, shown = "[yellow]•[/yellow]", f"[yellow]{shown}[/yellow]"
-        elif answers_match(answer, expected):
-            summary.passed += 1
-            status, shown = "[green]✓[/green]", f"[green]{shown}[/green]"
-        else:
-            summary.failed += 1
-            status, shown = "[red]✗[/red]", f"[red]{shown}[/red]"
-        table.add_row(status, escape(case.name), str(part), shown, shown_expected, format_time(elapsed))
+            shown = escape(str(answer))
+            if expected is None:
+                summary.unchecked += 1
+                status, shown = "[yellow]•[/yellow]", f"[yellow]{shown}[/yellow]"
+            elif answers_match(answer, expected):
+                summary.passed += 1
+                status, shown = "[green]✓[/green]", f"[green]{shown}[/green]"
+            else:
+                summary.failed += 1
+                status, shown = "[red]✗[/red]", f"[red]{shown}[/red]"
+            rows.append((status, *cells, shown, shown_expected, format_time(elapsed)))
+
+    show_variants = any(row[3] not in ("", "solve") for row in rows)
+    table = Table(show_header=True, header_style="bold", expand=False)
+    table.add_column("", justify="center")
+    table.add_column("Test")
+    table.add_column("Del", justify="center")
+    if show_variants:
+        table.add_column("Løsning")
+    table.add_column("Svar", style="bold")
+    table.add_column("Forventet", style="dim")
+    table.add_column("Tid", justify="right", style="cyan")
+    for status, test, part, name, shown, shown_expected, elapsed in rows:
+        table.add_row(status, test, part, *([name] if show_variants else []), shown, shown_expected, elapsed)
 
     border = "red" if summary.failed else "green"
     console.print(Panel(table, title=f"🧪 Dag {day} – tester", subtitle=summary.describe(),
@@ -452,6 +520,10 @@ def interactive() -> None:
         run_and_show(day, list(PARTS) if part == 0 else [part], source == "test")
 
 
+VariantOption = Annotated[Optional[str], typer.Option(
+    "--variant", "-v", help="Bare én løsning, f.eks. fast for solve_fast. Utelat for alle.")]
+
+
 @app.callback()
 def main(ctx: typer.Context) -> None:
     """Without a command an interactive menu is shown."""
@@ -464,15 +536,17 @@ def run(
     day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)")],
     part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del (1-2). Utelat for begge.")] = None,
     test: Annotated[bool, typer.Option("--test", "-t", help="Bruk test_input.txt")] = False,
+    variant: VariantOption = None,
 ) -> None:
-    """Run one or both parts of a day."""
-    run_and_show(day, list(PARTS) if part is None else [part], test)
+    """Run one or both parts of a day (every solution in the file, unless --variant)."""
+    run_and_show(day, list(PARTS) if part is None else [part], test, variant)
 
 
 @app.command("test")
 def test_cmd(
     day: Annotated[Optional[int], typer.Argument(min=1, max=12, help="Dag (1-12). Utelat for alle dager med tester.")] = None,
     part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del (1-2). Utelat for begge.")] = None,
+    variant: VariantOption = None,
 ) -> None:
     """Run the tests in DayN/tests.toml and compare with the expected answers."""
     if day is None:
@@ -491,7 +565,7 @@ def test_cmd(
 
     total = TestSummary()
     for d in days:
-        total += run_tests(d, part)
+        total += run_tests(d, part, variant)
     if len(days) > 1:
         console.print(f"Totalt: {total.describe()}")
     if total.failed:
@@ -601,20 +675,23 @@ def debug(
     part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del, når target er et dagnummer (standard 1)")] = None,
     source: Annotated[Source, typer.Option("--input", "-i", help="auto = tester hvis det finnes, ellers test_input.txt")] = Source.auto,
     name: Annotated[Optional[str], typer.Option("--name", "-n", help="Bare tester med navn som inneholder denne teksten")] = None,
+    variant: VariantOption = None,
     post_mortem: Annotated[bool, typer.Option("--pdb", help="Åpne pdb der koden krasjer")] = False,
 ) -> None:
-    """Run one part with no spinner or tables, so breakpoints, breakpoint() and print() work."""
+    """Run one part (every solution in it) with no spinner or tables, so breakpoints and print() work."""
     try:
         day, part = resolve_target(target, part)
         runs = debug_inputs(day, part, source, name)
+        variants = part_variants(day, part, variant)
     except RunnerError as e:
         console.print(f"[red]{escape(str(e))}[/red]")
         raise typer.Exit(1)
 
-    for label, text, expected in runs:
-        console.rule(f"[bold]Dag {day}, del {part}[/bold] · {escape(label)}")
+    for (label, text, expected), solution in [(run, v) for run in runs for v in variants]:
+        shown_solution = f" · {solution}" if len(variants) > 1 or solution != "solve" else ""
+        console.rule(f"[bold]Dag {day}, del {part}[/bold]{shown_solution} · {escape(label)}")
         try:
-            answer, elapsed, _ = solve_text(day, part, text)
+            answer, elapsed, _ = solve_text(day, part, text, solution)
         except RunnerError as e:
             console.print(f"[red]{escape(str(e))}[/red]")
             raise typer.Exit(1)
