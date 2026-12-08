@@ -20,14 +20,23 @@ Usage:
     python main.py test            # every day that has a tests.toml
     python main.py add-test 2      # paste a new example into Day2/tests.toml
     python main.py new 4           # create Day4 with template files
+    python main.py debug Day3/part1.py   # run one part with no spinner, for breakpoints
+
+``breakpoint()`` works anywhere in a part file: the spinner stops before pdb opens.
 """
 
+import contextlib
 import importlib.util
 import json
+import os
+import pdb
+import re
+import sys
 import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from enum import Enum
 from typing import Annotated, Any, Optional
 
 import questionary
@@ -43,6 +52,7 @@ DAYS = range(1, 13)
 PARTS = (1, 2)
 TESTS_FILE = "tests.toml"
 TEST_KEYS = {"name", "input", "file", "part1", "part2", "parts"}
+PART_FILE = re.compile(r"Day(\d+)[/\\]part(\d)\.py$")
 
 console = Console()
 install_rich_traceback(show_locals=False)
@@ -50,6 +60,7 @@ app = typer.Typer(
     help="Run Advent of Code solutions.",
     add_completion=False,
     invoke_without_command=True,
+    pretty_exceptions_show_locals=False,
 )
 
 PART_TEMPLATE = '''\
@@ -86,6 +97,43 @@ TESTS_TEMPLATE = """\
 
 class RunnerError(Exception):
     """A problem with the setup (missing file, no solve(), bad INPUT), not a crash in solve()."""
+
+
+# ------------------------------------------------------------ debugging --
+
+_status = None  # the spinner on screen right now, so breakpoint() can stop it
+
+
+def debugger_attached() -> bool:
+    return sys.gettrace() is not None or "debugpy" in sys.modules or "pydevd" in sys.modules
+
+
+@contextlib.contextmanager
+def busy(message: str):
+    """Show a spinner while solve() runs. Skipped under a debugger, where it would get in the way."""
+    global _status
+    if debugger_attached():
+        yield
+        return
+    with console.status(message, spinner="christmas") as status:
+        _status = status
+        try:
+            yield
+        finally:
+            _status = None
+
+
+def _breakpointhook(*args, **kwargs):
+    """breakpoint() that stops the spinner first, so pdb gets a clean terminal."""
+    if _status is not None:
+        _status.stop()
+    if os.environ.get("PYTHONBREAKPOINT", "") not in ("", "pdb.set_trace"):
+        return sys.__breakpointhook__(*args, **kwargs)
+    pdb.Pdb().set_trace(sys._getframe(1))
+
+
+if sys.breakpointhook is sys.__breakpointhook__:  # leave debugpy's own hook alone
+    sys.breakpointhook = _breakpointhook
 
 
 # ---------------------------------------------------------------- input --
@@ -160,7 +208,7 @@ def run_and_show(day: int, parts: list[int], test: bool) -> None:
     table.add_column("Tid", justify="right", style="cyan")
 
     for part in parts:
-        with console.status(f"Kjører dag {day}, del {part}…", spinner="christmas"):
+        with busy(f"Kjører dag {day}, del {part}…"):
             try:
                 answer, elapsed, mode = run_part(day, part, test)
             except RunnerError as e:
@@ -295,7 +343,7 @@ def run_tests(day: int, only_part: Optional[int] = None) -> TestSummary:
     for case, part in jobs:
         expected = case.expected.get(part)
         shown_expected = "–" if expected is None else escape(str(expected))
-        with console.status(f"Dag {day}, del {part}: {case.name}…", spinner="christmas"):
+        with busy(f"Dag {day}, del {part}: {case.name}…"):
             try:
                 answer, elapsed, _ = solve_text(day, part, case.text)
             except RunnerError as e:
@@ -503,6 +551,88 @@ def add_test(day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)"
         raise typer.Exit(1)
     console.print(f"[green]La til {escape(repr(name))} i {path.relative_to(ROOT)}.[/green] "
                   f"Kjør med [bold]python main.py test {day}[/bold]")
+
+
+class Source(str, Enum):
+    auto = "auto"
+    tests = "tests"
+    test = "test"
+    real = "real"
+
+
+def resolve_target(target: str, part: Optional[int]) -> tuple[int, int]:
+    """Turn "Day3/part1.py" (any path to a part file) or "3" + part into (day, part)."""
+    if target.isdigit():
+        day, part = int(target), part or 1
+    else:
+        match = PART_FILE.search(Path(target).as_posix())
+        if not match:
+            raise RunnerError(f"{target} er ikke en DayN/part1.py eller DayN/part2.py. Åpne en part-fil og prøv igjen.")
+        day, part = int(match[1]), int(match[2])
+    if day not in DAYS or part not in PARTS:
+        raise RunnerError(f"Dag {day}, del {part} finnes ikke (dag 1-12, del 1-2)")
+    return day, part
+
+
+def debug_inputs(day: int, part: int, source: Source, name: Optional[str]) -> list[tuple[str, str, Any]]:
+    """The inputs to debug with, as (label, text, expected answer or None)."""
+    if name is not None or source in (Source.auto, Source.tests):
+        cases = load_tests(day) if tests_path(day).exists() else []
+        cases = [c for c in cases if part in c.parts]
+        if name is not None:
+            cases = [c for c in cases if name.lower() in c.name.lower()]
+            if not cases:
+                raise RunnerError(f"Ingen test for del {part} med navn som inneholder {name!r}")
+        if cases or source == Source.tests:
+            if not cases:
+                raise RunnerError(f"Ingen tester for del {part} i {tests_path(day).relative_to(ROOT)}")
+            return [(c.name, c.text, c.expected.get(part)) for c in cases]
+
+    test = source != Source.real
+    path = input_path(day, test)
+    if not path.exists() or not path.read_text().strip():
+        raise RunnerError(f"{path.relative_to(ROOT)} mangler eller er tom")
+    return [(path.name, get_input(day, test), None)]
+
+
+@app.command()
+def debug(
+    target: Annotated[str, typer.Argument(help="Sti til en part-fil (f.eks. Day3/part1.py, i VS Code ${file}), eller et dagnummer")],
+    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del, når target er et dagnummer (standard 1)")] = None,
+    source: Annotated[Source, typer.Option("--input", "-i", help="auto = tester hvis det finnes, ellers test_input.txt")] = Source.auto,
+    name: Annotated[Optional[str], typer.Option("--name", "-n", help="Bare tester med navn som inneholder denne teksten")] = None,
+    post_mortem: Annotated[bool, typer.Option("--pdb", help="Åpne pdb der koden krasjer")] = False,
+) -> None:
+    """Run one part with no spinner or tables, so breakpoints, breakpoint() and print() work."""
+    try:
+        day, part = resolve_target(target, part)
+        runs = debug_inputs(day, part, source, name)
+    except RunnerError as e:
+        console.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(1)
+
+    for label, text, expected in runs:
+        console.rule(f"[bold]Dag {day}, del {part}[/bold] · {escape(label)}")
+        try:
+            answer, elapsed, _ = solve_text(day, part, text)
+        except RunnerError as e:
+            console.print(f"[red]{escape(str(e))}[/red]")
+            raise typer.Exit(1)
+        except Exception:
+            if not post_mortem:
+                raise  # uncaught on purpose, so an attached debugger stops where it crashed
+            console.print_exception()
+            pdb.post_mortem(sys.exc_info()[2])
+            raise typer.Exit(1)
+
+        shown = escape(str(answer))
+        if expected is None:
+            result = f"Svar: [bold]{shown}[/bold]"
+        elif answers_match(answer, expected):
+            result = f"[green]✓ Svar: [bold]{shown}[/bold][/green]"
+        else:
+            result = f"[red]✗ Svar: [bold]{shown}[/bold][/red]  forventet {escape(str(expected))}"
+        console.print(f"{result}  [cyan]{format_time(elapsed)}[/cyan]")
 
 
 @app.command()

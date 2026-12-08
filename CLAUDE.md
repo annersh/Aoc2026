@@ -42,7 +42,17 @@ python main.py test 2 1        # only part 1
 python main.py test            # every day that has a tests.toml
 python main.py add-test 2      # paste an example + expected answers, appended to tests.toml
 python main.py new 4           # scaffold Day4/ (never overwrites existing files)
+python main.py debug Day3/part1.py          # one part, no spinner/tables; inputs = tests, else test_input.txt
+python main.py debug 3 1 -i real            # same by day + part, on input.txt (-i auto|tests|test|real)
+python main.py debug Day3/part1.py -n ex2   # only tests whose name contains "ex2"
+python main.py debug Day3/part1.py --pdb    # open pdb at the line that crashed
 ```
+
+## Debugging
+
+- `.vscode/launch.json` has three F5 configurations that run `main.py debug ${file}`: on tests, on one test picked by name, and on `input.txt`. `.vscode/settings.json` points VS Code at `.venv`.
+- In `debug`, exceptions from `solve()` are re-raised uncaught on purpose, so an attached debugger stops where the code crashed. Typer has `pretty_exceptions_show_locals=False` so tracebacks don't dump whole inputs.
+- The spinner (`busy()`) is skipped when a debugger is attached. A custom `sys.breakpointhook` stops the spinner and opens pdb in the caller's frame, so `breakpoint()` also works in `run` and `test`. It is only installed if nobody (such as debugpy) has replaced the hook already, and it respects `PYTHONBREAKPOINT`.
 
 Use the project venv: `.venv/bin/python` (Python 3.15, made with uv, no pyproject). Dependencies: `typer`, `rich`, `questionary`. `tomllib` is from the standard library.
 

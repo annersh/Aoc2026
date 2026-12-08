@@ -12,7 +12,13 @@ python main.py run 1 2 -t    # day 1, part 2, test input
 python main.py test 2        # run the examples in Day2/tests.toml against their expected answers
 python main.py add-test 2    # paste a new example and its expected answers into tests.toml
 python main.py new 2         # create Day2/ from a template
+python main.py debug Day3/part1.py   # run one part without the spinner, for debugging
 ```
+
+### Debugging
+
+- **VS Code:** open `part1.py` or `part2.py`, set breakpoints and press F5. In the Run and Debug panel you can pick whether it runs on the tests, on one test picked by name, or on `input.txt`.
+- **Terminal:** put `breakpoint()` in your code and run it with `run`, `test` or `debug`. `debug --pdb` opens the debugger at the line that crashed.
 
 ### Tests
 

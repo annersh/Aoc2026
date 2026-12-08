@@ -1,0 +1,44 @@
+{
+    // Open DayN/part1.py or part2.py, set breakpoints and press F5.
+    // Pick the configuration in the Run and Debug panel (the last one used is remembered).
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "AoC: debug denne filen (tester)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/main.py",
+            "args": ["debug", "${file}"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "AoC: debug denne filen (velg test)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/main.py",
+            "args": ["debug", "${file}", "--name", "${input:testName}"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "AoC: debug denne filen (input.txt)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/main.py",
+            "args": ["debug", "${file}", "--input", "real"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        }
+    ],
+    "inputs": [
+        {
+            "id": "testName",
+            "type": "promptString",
+            "description": "Navnet (eller en del av navnet) på testen i tests.toml"
+        }
+    ]
+}
