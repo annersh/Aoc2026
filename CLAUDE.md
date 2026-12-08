@@ -29,7 +29,8 @@ DayN/
 
 - Days run from 1 to 12 (`DAYS = range(1, 13)`).
 - Each part module may set `INPUT = "lines"` (default: a list of lines without newlines) or `INPUT = "text"` (the whole input as one string). Trailing newlines are always stripped.
-- Part modules are loaded fresh with `importlib` on every run (and for every test case), so module-level state doesn't leak between runs.
+- Part modules are loaded fresh with `importlib` on every run (and for every test case and solution), so module-level state doesn't leak between runs.
+- **Several solutions per part:** every function named `solve` or `solve_<name>` (regex `SOLVE_NAME`) defined in the part file is a solution. Imported functions don't count. `run`, `test`, `debug` and the menu run all of them in file order, and `-v/--variant NAME` picks one (`fast` or `solve_fast`). The "Løsning" column only appears when a file has a solution other than plain `solve`. `run` warns when the solutions give different answers.
 
 ## Commands
 
@@ -37,6 +38,7 @@ DayN/
 python main.py                 # interactive menu: day → part → input source (tests / test_input / input)
 python main.py run 3           # both parts, real input
 python main.py run 3 2 -t      # part 2, test_input.txt
+python main.py run 3 1 -v fast # only solve_fast (works for run, test and debug)
 python main.py test 2          # every test in Day2/tests.toml (exit code 1 if any fail)
 python main.py test 2 1        # only part 1
 python main.py test            # every day that has a tests.toml

@@ -15,6 +15,10 @@ python main.py new 2         # create Day2/ from a template
 python main.py debug Day3/part1.py   # run one part without the spinner, for debugging
 ```
 
+### Several solutions
+
+To try different approaches to a part, add more functions next to `solve` in the same file, named `solve_<something>` (for example `solve_2` or `solve_fast`). `run`, `test` and `debug` run every one of them and show the answer and time for each, and `run` warns if they disagree. Use `-v fast` to run only `solve_fast`.
+
 ### Debugging
 
 - **VS Code:** open `part1.py` or `part2.py`, set breakpoints and press F5. In the Run and Debug panel you can pick whether it runs on the tests, on one test picked by name, or on `input.txt`.
