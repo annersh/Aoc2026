@@ -8,6 +8,8 @@ Each day lives in its own folder:
         input.txt
         test_input.txt
         tests.toml      -> example inputs with expected answers (see TESTS_TEMPLATE)
+        part1.md        -> the puzzle text (optional), shown in the menu and by `read`
+        part2.md
 
 A part file can set ``INPUT = "text"`` to get the whole input as one string.
 The default is ``INPUT = "lines"``, which gives a list of lines without newlines.
@@ -15,7 +17,8 @@ Every function named ``solve`` or ``solve_<name>`` is a solution. All of them ru
 side by side unless ``--variant <name>`` picks one.
 
 Usage:
-    python main.py                 # interactive menu
+    python main.py                 # interactive menu (everything below, without the typing)
+    python main.py read 5          # show the puzzle text in Day5/part1.md and part2.md
     python main.py run 1 2 --test  # day 1, part 2, test input
     python main.py run 3           # day 3, both parts, real input
     python main.py test 2          # day 2, every test in tests.toml
@@ -43,15 +46,23 @@ from typing import Annotated, Any, Optional
 
 import questionary
 import typer
+from rich import box
+from rich.align import Align
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.markup import escape
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
 from rich.traceback import install as install_rich_traceback
 
 ROOT = Path(__file__).parent
+YEAR = ROOT.name if ROOT.name.isdigit() else ""
 DAYS = range(1, 13)
 PARTS = (1, 2)
+MAX_WIDTH = 100  # puzzle text and menu screens are easier to read when they aren't too wide
+PUZZLE_HEADING = re.compile(r"^--- (.+?) ---[ \t]*$", re.MULTILINE)  # "--- Day 5: Name ---" as pasted from the site
+DAY_TITLE = re.compile(r"Day \d+:\s*(.+)")
 TESTS_FILE = "tests.toml"
 TEST_KEYS = {"name", "input", "file", "part1", "part2", "parts"}
 PART_FILE = re.compile(r"Day(\d+)[/\\]part(\d)\.py$")
@@ -156,6 +167,57 @@ def get_input(day: int, test: bool = False) -> str:
 
 def get_input_lines(day: int, test: bool = False) -> list[str]:
     return get_input(day, test).splitlines()
+
+
+def has_content(path: Path) -> bool:
+    return path.exists() and bool(path.read_text().strip())
+
+
+# --------------------------------------------------------- puzzle text --
+
+def puzzle_path(day: int, part: int) -> Path:
+    """DayN/partM.md, or the older Story/Puzzle_dayN_partM.md if only that one exists."""
+    path = day_dir(day) / f"part{part}.md"
+    legacy = ROOT / "Story" / f"Puzzle_day{day}_part{part}.md"
+    return legacy if legacy.exists() and not path.exists() else path
+
+
+def puzzle_parts(day: int) -> list[int]:
+    return [p for p in PARTS if has_content(puzzle_path(day, p))]
+
+
+def day_title(day: int) -> str:
+    """The puzzle's name, taken from the first line of the part 1 text ("" if unknown)."""
+    path = puzzle_path(day, 1)
+    if not path.exists():
+        return ""
+    for line in path.read_text().splitlines():
+        if line.strip():
+            match = DAY_TITLE.search(line)
+            return match[1].strip(" -#*") if match else ""
+    return ""
+
+
+def content_width() -> int:
+    return min(console.width, MAX_WIDTH)
+
+
+def puzzle_panel(day: int, part: int) -> Panel:
+    """The puzzle text rendered as markdown. Text pasted straight from the site gets its heading fixed."""
+    path = puzzle_path(day, part)
+    if not has_content(path):
+        raise RunnerError(
+            f"Fant ingen oppgavetekst for dag {day}, del {part}. Lim den inn i Day{day}/part{part}.md"
+        )
+    text = PUZZLE_HEADING.sub(lambda m: f"# {m[1]}", path.read_text())
+    return Panel(
+        Markdown(text, code_theme="monokai", inline_code_theme="monokai"),
+        title=f"📖 Dag {day} – del {part}",
+        subtitle=f"[dim]{escape(str(path.relative_to(ROOT)))}[/dim]",
+        border_style="green",
+        padding=(1, 2),
+        width=content_width(),
+    )
 
 
 # -------------------------------------------------------------- solving --
@@ -478,103 +540,49 @@ def days_with_tests() -> list[int]:
     return [d for d in available_days() if tests_path(d).exists()]
 
 
-def interactive() -> None:
-    days = available_days()
-    if not days:
-        console.print("[yellow]Ingen DayN-mapper funnet. Lag en med [bold]python main.py new 1[/bold][/yellow]")
-        raise typer.Exit()
-
-    day = questionary.select(
-        "Hvilken dag?",
-        choices=[questionary.Choice(f"Dag {d}", value=d) for d in days],
-        default=None,
-    ).ask()
-    if day is None:
-        raise typer.Exit()
-
-    part = questionary.select(
-        "Hvilken del?",
-        choices=[
-            questionary.Choice("Begge", value=0),
-            questionary.Choice("Del 1", value=1),
-            questionary.Choice("Del 2", value=2),
-        ],
-    ).ask()
-    if part is None:
-        raise typer.Exit()
-
-    sources = []
-    if tests_path(day).exists():
-        sources.append(questionary.Choice(f"Tester ({TESTS_FILE})", value="tests"))
-    sources += [
-        questionary.Choice("test_input.txt", value="test"),
-        questionary.Choice("input.txt", value="real"),
-    ]
-    source = questionary.select("Hvilken input?", choices=sources).ask()
-    if source is None:
-        raise typer.Exit()
-
-    if source == "tests":
-        run_tests(day, None if part == 0 else part)
-    else:
-        run_and_show(day, list(PARTS) if part == 0 else [part], source == "test")
+def count_tests(day: int) -> Optional[int]:
+    """Number of tests in DayN/tests.toml: 0 if there is no file, None if the file is invalid."""
+    if not tests_path(day).exists():
+        return 0
+    try:
+        return len(load_tests(day))
+    except RunnerError:
+        return None
 
 
-VariantOption = Annotated[Optional[str], typer.Option(
-    "--variant", "-v", help="Bare én løsning, f.eks. fast for solve_fast. Utelat for alle.")]
-
-
-@app.callback()
-def main(ctx: typer.Context) -> None:
-    """Without a command an interactive menu is shown."""
-    if ctx.invoked_subcommand is None:
-        interactive()
-
-
-@app.command()
-def run(
-    day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)")],
-    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del (1-2). Utelat for begge.")] = None,
-    test: Annotated[bool, typer.Option("--test", "-t", help="Bruk test_input.txt")] = False,
-    variant: VariantOption = None,
-) -> None:
-    """Run one or both parts of a day (every solution in the file, unless --variant)."""
-    run_and_show(day, list(PARTS) if part is None else [part], test, variant)
-
-
-@app.command("test")
-def test_cmd(
-    day: Annotated[Optional[int], typer.Argument(min=1, max=12, help="Dag (1-12). Utelat for alle dager med tester.")] = None,
-    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del (1-2). Utelat for begge.")] = None,
-    variant: VariantOption = None,
-) -> None:
-    """Run the tests in DayN/tests.toml and compare with the expected answers."""
-    if day is None:
-        days = days_with_tests()
-        if not days:
-            console.print(f"[yellow]Ingen dager har {TESTS_FILE} ennå. Lag en med [bold]python main.py add-test N[/bold][/yellow]")
-            raise typer.Exit()
-    else:
-        if not tests_path(day).exists():
-            console.print(
-                f"[yellow]Fant ikke {tests_path(day).relative_to(ROOT)}. "
-                f"Lag en med [bold]python main.py add-test {day}[/bold][/yellow]"
-            )
-            raise typer.Exit(1)
-        days = [day]
-
+def run_all_tests(days: list[int], part: Optional[int] = None, variant: Optional[str] = None) -> TestSummary:
     total = TestSummary()
     for d in days:
         total += run_tests(d, part, variant)
     if len(days) > 1:
         console.print(f"Totalt: {total.describe()}")
-    if total.failed:
-        raise typer.Exit(1)
+    return total
 
 
-@app.command("add-test")
-def add_test(day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)")]) -> None:
-    """Paste an example input and its expected answers into DayN/tests.toml."""
+def create_day(day: int) -> None:
+    """Create DayN/ with part files, empty input files and tests.toml (keeps existing files)."""
+    folder = day_dir(day)
+    folder.mkdir(exist_ok=True)
+    created = []
+    for name, content in [
+        ("part1.py", PART_TEMPLATE),
+        ("part2.py", PART_TEMPLATE),
+        ("input.txt", ""),
+        ("test_input.txt", ""),
+        (TESTS_FILE, TESTS_TEMPLATE.format(day=day)),
+    ]:
+        path = folder / name
+        if not path.exists() or (name.endswith(".py") and path.stat().st_size == 0):
+            path.write_text(content)
+            created.append(name)
+    if created:
+        console.print(f"[green]Lagde i {folder.name}/:[/green] " + ", ".join(created))
+    else:
+        console.print(f"[dim]{folder.name}/ finnes allerede med alle filer.[/dim]")
+
+
+def add_test_flow(day: int) -> None:
+    """Ask for an example input and its expected answers, and append them to DayN/tests.toml."""
     if not day_dir(day).is_dir():
         console.print(f"[red]Fant ikke Day{day}/. Lag den med [bold]python main.py new {day}[/bold][/red]")
         raise typer.Exit(1)
@@ -585,13 +593,15 @@ def add_test(day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)"
     except RunnerError:
         count = 0
 
-    name = questionary.text("Navn på testen:", default=f"Eksempel {count + 1}").ask()
+    name = questionary.text("Navn på testen:", default=f"Eksempel {count + 1}", style=MENU_STYLE, qmark="🎄").ask()
     if name is None:
         raise typer.Exit()
     text = questionary.text(
         "Lim inn inputen:",
         multiline=True,
         instruction="(Esc og så Enter for å lagre)\n",
+        style=MENU_STYLE,
+        qmark="🎄",
     ).ask()
     if text is None:
         raise typer.Exit()
@@ -602,7 +612,7 @@ def add_test(day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)"
 
     answers = {}
     for p in PARTS:
-        answer = questionary.text(f"Forventet svar for del {p} (tomt hvis ukjent):").ask()
+        answer = questionary.text(f"Forventet svar for del {p} (tomt hvis ukjent):", style=MENU_STYLE, qmark="🎄").ask()
         if answer is None:
             raise typer.Exit()
         if answer.strip():
@@ -664,23 +674,15 @@ def debug_inputs(day: int, part: int, source: Source, name: Optional[str]) -> li
 
     test = source != Source.real
     path = input_path(day, test)
-    if not path.exists() or not path.read_text().strip():
+    if not has_content(path):
         raise RunnerError(f"{path.relative_to(ROOT)} mangler eller er tom")
     return [(path.name, get_input(day, test), None)]
 
 
-@app.command()
-def debug(
-    target: Annotated[str, typer.Argument(help="Sti til en part-fil (f.eks. Day3/part1.py, i VS Code ${file}), eller et dagnummer")],
-    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del, når target er et dagnummer (standard 1)")] = None,
-    source: Annotated[Source, typer.Option("--input", "-i", help="auto = tester hvis det finnes, ellers test_input.txt")] = Source.auto,
-    name: Annotated[Optional[str], typer.Option("--name", "-n", help="Bare tester med navn som inneholder denne teksten")] = None,
-    variant: VariantOption = None,
-    post_mortem: Annotated[bool, typer.Option("--pdb", help="Åpne pdb der koden krasjer")] = False,
-) -> None:
-    """Run one part (every solution in it) with no spinner or tables, so breakpoints and print() work."""
+def debug_flow(day: int, part: int, source: Source = Source.auto, name: Optional[str] = None,
+               variant: Optional[str] = None, post_mortem: bool = False) -> None:
+    """Run one part with no spinner or tables, so breakpoints and print() work."""
     try:
-        day, part = resolve_target(target, part)
         runs = debug_inputs(day, part, source, name)
         variants = part_variants(day, part, variant)
     except RunnerError as e:
@@ -712,27 +714,399 @@ def debug(
         console.print(f"{result}  [cyan]{format_time(elapsed)}[/cyan]")
 
 
+# ----------------------------------------------------------------- menu --
+#
+# `python main.py` with no command. Every screen clears the terminal, shows a header with
+# where you are, and offers a list of actions. Nothing here does any work itself: it only
+# calls the same functions as the commands further down.
+
+MENU_STYLE = questionary.Style([
+    ("qmark", "fg:ansigreen bold"),
+    ("question", "bold"),
+    ("pointer", "fg:ansigreen bold"),
+    ("highlighted", "fg:ansigreen bold"),
+    ("answer", "fg:ansigreen"),
+    ("instruction", "fg:ansibrightblack"),
+    ("separator", "fg:ansibrightblack"),
+    ("disabled", "fg:ansibrightblack italic"),
+])
+
+Choice = questionary.Choice
+_last_parts = "both"  # the menu remembers the last "which part?" answer
+
+
+def select(message: str, choices: list, default: Any = None) -> Any:
+    """An arrow-key menu. Returns the chosen value, or None when cancelled with Ctrl+C."""
+    try:
+        return questionary.select(
+            message, choices=choices, default=default, style=MENU_STYLE,
+            qmark="🎄", pointer="❯", instruction="(↑/↓ og Enter)",
+        ).unsafe_ask()
+    except KeyboardInterrupt:
+        return None
+
+
+def pause() -> None:
+    try:
+        questionary.press_any_key_to_continue("Trykk en tast for å gå tilbake…", style=MENU_STYLE).unsafe_ask()
+    except KeyboardInterrupt:
+        pass
+
+
+def header(*crumbs: str) -> None:
+    """Clear the terminal and show the title bar with a breadcrumb trail."""
+    console.clear()
+    name = f"Advent of Code {YEAR}".strip()
+    trail = " › ".join(("Hjem", *crumbs))
+    console.print(Panel(
+        Align.center(f"🎄 [bold green]{name}[/bold green] 🎄"),
+        subtitle=f"[dim]{escape(trail)}[/dim]",
+        border_style="green",
+        width=content_width(),
+    ))
+    console.print()
+
+
+def show_long(renderable) -> None:
+    """Show something that may be taller than the terminal: in a pager if it is, else as it is."""
+    with console.capture() as capture:
+        console.print(renderable)
+    if capture.get().count("\n") < console.height - 4:
+        console.print(renderable)
+        pause()
+        return
+    less = os.environ.get("LESS")
+    if less is not None and "R" not in less:
+        os.environ["LESS"] = f"{less} -R"  # let less show colours
+    with console.pager(styles=True):
+        console.print("[dim]↑/↓ eller mellomrom blar · q går tilbake[/dim]")
+        console.print(renderable)
+
+
+def repeat(crumbs: tuple[str, ...], action) -> None:
+    """Run an action on a fresh screen, then offer to run it again (handy while editing a solution)."""
+    while True:
+        header(*crumbs)
+        try:
+            action()
+        except typer.Exit:
+            pass
+        except KeyboardInterrupt:
+            console.print("[yellow]Avbrutt.[/yellow]")
+        console.print()
+        again = select("Hva nå?", [Choice("🔁 Kjør på nytt", True), Choice("↩  Tilbake", False)])
+        if not again:
+            return
+
+
+def choose_parts() -> Optional[list[int]]:
+    global _last_parts
+    answer = select(
+        "Hvilken del?",
+        [Choice("Begge deler", "both"), Choice("Del 1", 1), Choice("Del 2", 2)],
+        default=_last_parts,
+    )
+    if answer is None:
+        return None
+    _last_parts = answer
+    return list(PARTS) if answer == "both" else [answer]
+
+
+def choose_variant(day: int, parts: list[int]) -> Optional[str]:
+    """Ask which solution to run when one part has several. "" means all, None means cancelled."""
+    if len(parts) != 1:
+        return ""
+    try:
+        names = part_variants(day, parts[0])
+    except Exception:
+        return ""  # the run itself reports what is wrong with the file
+    if len(names) < 2:
+        return ""
+    return select("Hvilken løsning?", [Choice("Alle (sammenlign svar og tid)", ""), *[Choice(n, n) for n in names]])
+
+
+def overview_table(days: list[int]) -> Table:
+    """One row per day: its title and which files are in place."""
+    table = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False)
+    table.add_column("Dag", justify="right")
+    table.add_column("Oppgave")
+    table.add_column("Tekst", justify="center")
+    table.add_column("Tester", justify="center")
+    table.add_column("Input", justify="center")
+    for d in days:
+        texts = puzzle_parts(d)
+        tests = count_tests(d)
+        table.add_row(
+            str(d),
+            escape(day_title(d)) or "[dim]–[/dim]",
+            " ".join(f"[green]{p}[/green]" if p in texts else "[dim]·[/dim]" for p in PARTS),
+            "[red]ugyldig[/red]" if tests is None else (str(tests) if tests else "[dim]–[/dim]"),
+            "[green]✓[/green]" if has_content(input_path(d, False)) else "[dim]–[/dim]",
+        )
+    return table
+
+
+def help_screen() -> None:
+    header("Hjelp")
+    commands = Table(box=box.SIMPLE_HEAD, header_style="bold", pad_edge=False, title="Alt i menyen finnes også som kommando",
+                     title_justify="left", title_style="bold green")
+    commands.add_column("Kommando", style="cyan", no_wrap=True)
+    commands.add_column("Hva den gjør")
+    for command, what in [
+        ("python main.py", "Denne menyen"),
+        ("python main.py read 5 1", "Vis oppgaveteksten (Day5/part1.md)"),
+        ("python main.py run 3", "Kjør begge deler på input.txt"),
+        ("python main.py run 3 2 -t", "Kjør del 2 på test_input.txt"),
+        ("python main.py run 3 1 -v fast", "Kjør bare løsningen solve_fast"),
+        ("python main.py test 2", "Kjør testene i Day2/tests.toml"),
+        ("python main.py test", "Kjør testene for alle dager"),
+        ("python main.py add-test 2", "Lim inn et eksempel med fasit i tests.toml"),
+        ("python main.py new 6", "Lag Day6/ med malfiler"),
+        ("python main.py debug Day3/part1.py", "Kjør én del uten spinner (--pdb, -i real, -n navn)"),
+        ("python main.py <kommando> --help", "Alle valgene for en kommando"),
+    ]:
+        commands.add_row(command, what)
+    console.print(commands)
+    console.print(Panel(
+        "• Hver del er en fil med [cyan]def solve(data)[/cyan] som returnerer svaret.\n"
+        "• [cyan]INPUT = \"lines\"[/cyan] gir en liste med linjer, [cyan]INPUT = \"text\"[/cyan] gir hele inputen som én tekst.\n"
+        "• Flere løsninger på samme del? Legg [cyan]solve_fast(data)[/cyan] ved siden av [cyan]solve[/cyan], så kjøres og sammenlignes alle.\n"
+        "• [cyan]breakpoint()[/cyan] virker overalt. I VS Code: åpne en part-fil og trykk F5.\n"
+        "• Oppgaveteksten leses fra [cyan]DayN/part1.md[/cyan] og [cyan]part2.md[/cyan].",
+        title="Tips", title_align="left", border_style="dim", width=content_width(),
+    ))
+    pause()
+
+
+def paste_puzzle(day: int, part: int) -> None:
+    """Save pasted puzzle text as DayN/partM.md (only offered when there is no text yet)."""
+    path = day_dir(day) / f"part{part}.md"
+    text = questionary.text(
+        f"Lim inn oppgaveteksten for del {part}:",
+        multiline=True,
+        instruction="(Esc og så Enter for å lagre)\n",
+        style=MENU_STYLE,
+        qmark="🎄",
+    ).ask()
+    if text is None or not text.strip():
+        console.print("[yellow]Ingenting lagret.[/yellow]")
+    else:
+        path.write_text(text.strip("\n") + "\n")
+        console.print(f"[green]Lagret {path.relative_to(ROOT)}.[/green] Den er vanlig markdown, så du kan pynte på den.")
+    pause()
+
+
+def day_menu(day: int) -> None:
+    last = None
+    while True:
+        title = day_title(day)
+        crumb = f"Dag {day}" + (f": {title}" if title else "")
+        header(crumb)
+
+        texts = puzzle_parts(day)
+        tests = count_tests(day)
+        no_real = None if has_content(input_path(day, False)) else "input.txt er tom"
+        no_test = None if has_content(input_path(day, True)) else "test_input.txt er tom"
+        no_tests = "ingen tester ennå" if tests == 0 else None
+        tests_label = "" if tests == 0 else (" (ugyldig tests.toml)" if tests is None else f" ({tests} i {TESTS_FILE})")
+        choices = [
+            Choice("🚀 Kjør på input.txt", "real", disabled=no_real),
+            Choice(f"🧪 Kjør testene{tests_label}", "tests", disabled=no_tests),
+            Choice("📝 Kjør på test_input.txt", "test", disabled=no_test),
+            questionary.Separator(),
+            *[Choice(f"📖 Les oppgaven, del {p}", ("read", p)) for p in texts],
+            *[Choice(f"📋 Lim inn oppgavetekst, del {p}", ("paste", p)) for p in PARTS if p not in texts],
+            Choice("➕ Legg til en test", "add-test"),
+            Choice("🐞 Feilsøk (uten spinner, pdb ved krasj)", "debug"),
+            questionary.Separator(),
+            Choice("↩  Tilbake", "back"),
+        ]
+        enabled = [c.value for c in choices if isinstance(c, Choice) and not c.disabled]
+        choice = select("Hva vil du gjøre?", choices, default=last if last in enabled else None)
+        if choice in (None, "back"):
+            return
+        last = choice
+
+        if choice in ("real", "test", "tests"):
+            parts = choose_parts()
+            if parts is None:
+                continue
+            variant = choose_variant(day, parts)
+            if variant is None:
+                continue
+            variant = variant or None
+            if choice == "tests":
+                only = parts[0] if len(parts) == 1 else None
+                repeat((crumb, "Tester"), lambda: run_tests(day, only, variant))
+            else:
+                source = "test_input.txt" if choice == "test" else "input.txt"
+                repeat((crumb, source), lambda: run_and_show(day, parts, choice == "test", variant))
+        elif choice == "add-test":
+            repeat((crumb, "Ny test"), lambda: add_test_flow(day))
+        elif choice == "debug":
+            part = select("Hvilken del?", [Choice("Del 1", 1), Choice("Del 2", 2)])
+            if part is None:
+                continue
+            source = select("Hvilken input?", [
+                Choice("Automatisk (testene hvis de finnes, ellers test_input.txt)", Source.auto),
+                Choice(f"Testene i {TESTS_FILE}", Source.tests),
+                Choice("test_input.txt", Source.test),
+                Choice("input.txt", Source.real),
+            ])
+            if source is None:
+                continue
+            repeat((crumb, f"Feilsøk del {part}"), lambda: debug_flow(day, part, source, post_mortem=True))
+        elif choice[0] == "read":
+            header(crumb, f"Oppgave del {choice[1]}")
+            show_long(puzzle_panel(day, choice[1]))
+        elif choice[0] == "paste":
+            header(crumb, f"Oppgavetekst del {choice[1]}")
+            paste_puzzle(day, choice[1])
+
+
+def home_menu() -> None:
+    last_day = None
+    while True:
+        header()
+        days = available_days()
+        if days:
+            console.print(Padding(overview_table(days), (0, 2)))
+        else:
+            console.print("  [yellow]Ingen dager ennå. Velg «Ny dag» for å komme i gang.[/yellow]\n")
+
+        next_day = next((d for d in DAYS if d not in days), None)
+        with_tests = [d for d in days if count_tests(d) != 0]
+        choices = []
+        for d in days:
+            title = day_title(d)
+            choices.append(Choice(f"Dag {d}" + (f"  {title}" if title else ""), ("day", d)))
+        if days:
+            choices.append(questionary.Separator())
+        if next_day:
+            choices.append(Choice(f"✨ Ny dag (lager Day{next_day}/)", ("new", next_day)))
+        choices += [
+            Choice("🧪 Kjør alle tester", ("tests", 0), disabled=None if with_tests else "ingen tester ennå"),
+            Choice("❓ Hjelp og kommandoer", ("help", 0)),
+            Choice("👋 Avslutt", ("quit", 0)),
+        ]
+        default = ("day", last_day if last_day in days else days[-1]) if days else None
+        action, value = select("Hva vil du gjøre?", choices, default=default) or ("quit", 0)
+
+        if action == "quit":
+            return
+        if action == "new":
+            create_day(value)
+            action = "day"
+        if action == "day":
+            last_day = value
+            day_menu(value)
+        elif action == "tests":
+            repeat(("Alle tester",), lambda: run_all_tests(with_tests))
+        elif action == "help":
+            help_screen()
+
+
+def interactive() -> None:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        console.print("[yellow]Menyen trenger en interaktiv terminal. "
+                      "Se [bold]python main.py --help[/bold] for kommandoene.[/yellow]")
+        raise typer.Exit(1)
+    home_menu()
+    console.clear()
+    console.print("🎄 [green]God jul![/green]")
+
+
+# ------------------------------------------------------------ commands --
+
+VariantOption = Annotated[Optional[str], typer.Option(
+    "--variant", "-v", help="Bare én løsning, f.eks. fast for solve_fast. Utelat for alle.")]
+
+
+@app.callback()
+def main(ctx: typer.Context) -> None:
+    """Without a command an interactive menu is shown."""
+    if ctx.invoked_subcommand is None:
+        interactive()
+
+
+@app.command()
+def read(
+    day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)")],
+    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del (1-2). Utelat for alle som finnes.")] = None,
+) -> None:
+    """Show the puzzle text in DayN/part1.md and part2.md, rendered as markdown."""
+    try:
+        for p in [part] if part else puzzle_parts(day) or [1]:
+            console.print(puzzle_panel(day, p))
+    except RunnerError as e:
+        console.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(1)
+
+
+@app.command()
+def run(
+    day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)")],
+    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del (1-2). Utelat for begge.")] = None,
+    test: Annotated[bool, typer.Option("--test", "-t", help="Bruk test_input.txt")] = False,
+    variant: VariantOption = None,
+) -> None:
+    """Run one or both parts of a day (every solution in the file, unless --variant)."""
+    run_and_show(day, list(PARTS) if part is None else [part], test, variant)
+
+
+@app.command("test")
+def test_cmd(
+    day: Annotated[Optional[int], typer.Argument(min=1, max=12, help="Dag (1-12). Utelat for alle dager med tester.")] = None,
+    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del (1-2). Utelat for begge.")] = None,
+    variant: VariantOption = None,
+) -> None:
+    """Run the tests in DayN/tests.toml and compare with the expected answers."""
+    if day is None:
+        days = days_with_tests()
+        if not days:
+            console.print(f"[yellow]Ingen dager har {TESTS_FILE} ennå. Lag en med [bold]python main.py add-test N[/bold][/yellow]")
+            raise typer.Exit()
+    else:
+        if not tests_path(day).exists():
+            console.print(
+                f"[yellow]Fant ikke {tests_path(day).relative_to(ROOT)}. "
+                f"Lag en med [bold]python main.py add-test {day}[/bold][/yellow]"
+            )
+            raise typer.Exit(1)
+        days = [day]
+
+    if run_all_tests(days, part, variant).failed:
+        raise typer.Exit(1)
+
+
+@app.command("add-test")
+def add_test(day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)")]) -> None:
+    """Paste an example input and its expected answers into DayN/tests.toml."""
+    add_test_flow(day)
+
+
+@app.command()
+def debug(
+    target: Annotated[str, typer.Argument(help="Sti til en part-fil (f.eks. Day3/part1.py, i VS Code ${file}), eller et dagnummer")],
+    part: Annotated[Optional[int], typer.Argument(min=1, max=2, help="Del, når target er et dagnummer (standard 1)")] = None,
+    source: Annotated[Source, typer.Option("--input", "-i", help="auto = tester hvis det finnes, ellers test_input.txt")] = Source.auto,
+    name: Annotated[Optional[str], typer.Option("--name", "-n", help="Bare tester med navn som inneholder denne teksten")] = None,
+    variant: VariantOption = None,
+    post_mortem: Annotated[bool, typer.Option("--pdb", help="Åpne pdb der koden krasjer")] = False,
+) -> None:
+    """Run one part (every solution in it) with no spinner or tables, so breakpoints and print() work."""
+    try:
+        day, part = resolve_target(target, part)
+    except RunnerError as e:
+        console.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(1)
+    debug_flow(day, part, source, name, variant, post_mortem)
+
+
 @app.command()
 def new(day: Annotated[int, typer.Argument(min=1, max=12, help="Dag (1-12)")]) -> None:
     """Create DayN/ with part files, empty input files and tests.toml (keeps existing files)."""
-    folder = day_dir(day)
-    folder.mkdir(exist_ok=True)
-    created = []
-    for name, content in [
-        ("part1.py", PART_TEMPLATE),
-        ("part2.py", PART_TEMPLATE),
-        ("input.txt", ""),
-        ("test_input.txt", ""),
-        (TESTS_FILE, TESTS_TEMPLATE.format(day=day)),
-    ]:
-        path = folder / name
-        if not path.exists() or (name.endswith(".py") and path.stat().st_size == 0):
-            path.write_text(content)
-            created.append(name)
-    if created:
-        console.print(f"[green]Lagde i {folder.name}/:[/green] " + ", ".join(created))
-    else:
-        console.print(f"[dim]{folder.name}/ finnes allerede med alle filer.[/dim]")
+    create_day(day)
 
 
 if __name__ == "__main__":

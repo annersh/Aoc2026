@@ -13,6 +13,15 @@ That means:
 - When checking framework features, use a throwaway day with dummy solutions (for example `sum(int(x) for x in data)`) that has nothing to do with any real puzzle, and delete it afterwards.
 - If the user asks for puzzle help, decline politely and remind them of this rule.
 
+### Exception: plain Python-language questions
+
+Claude may explain Python itself when the user asks, even when the question comes from puzzle code (any file in `DayN/`, including helper modules such as `Day5/microwave.py`):
+
+- What an error message or traceback means as a matter of the language (for example a `TypeError` about arguments, a `SyntaxError`, an `ImportError`), and the general rule behind it.
+- How a language feature or standard-library tool works (classes, `match`, imports, `if __name__ == "__main__":`, running a file).
+
+Limits: explain with generic examples that have nothing to do with the puzzle, and leave the user to apply it. Still never edit the puzzle files, never rewrite the user's code for them, and never comment on whether the logic or the approach solves the puzzle. If a question is partly about the language and partly about the puzzle, answer only the language part.
+
 The README says the same: the puzzle solutions are written by a human, and only the runner is AI-generated.
 
 ## Layout
@@ -25,6 +34,8 @@ DayN/
   input.txt        real puzzle input
   test_input.txt   one ad-hoc example input, used by `run --test`
   tests.toml       any number of example inputs with expected answers
+  part1.md         puzzle text (optional), shown by the menu and `read`
+  part2.md
 ```
 
 - Days run from 1 to 12 (`DAYS = range(1, 13)`).
@@ -35,7 +46,8 @@ DayN/
 ## Commands
 
 ```bash
-python main.py                 # interactive menu: day → part → input source (tests / test_input / input)
+python main.py                 # interactive menu (see "The menu" below)
+python main.py read 5          # render Day5/part1.md and part2.md (read 5 1 for one part)
 python main.py run 3           # both parts, real input
 python main.py run 3 2 -t      # part 2, test_input.txt
 python main.py run 3 1 -v fast # only solve_fast (works for run, test and debug)
@@ -49,6 +61,23 @@ python main.py debug 3 1 -i real            # same by day + part, on input.txt (
 python main.py debug Day3/part1.py -n ex2   # only tests whose name contains "ex2"
 python main.py debug Day3/part1.py --pdb    # open pdb at the line that crashed
 ```
+
+## The menu
+
+`python main.py` with no command (it needs a TTY; otherwise it prints a hint and exits with 1).
+
+- Home screen (`home_menu`): overview table of the days (title, puzzle texts, number of tests, input present), then pick a day, "Ny dag", "Kjør alle tester", "Hjelp og kommandoer" or "Avslutt".
+- Day screen (`day_menu`): run on `input.txt` / tests / `test_input.txt` (then "which part?", and "which solution?" if a single part has several), read or paste the puzzle text, add a test, debug. Actions that can't run are shown disabled with the reason.
+- Every screen starts with `header(*crumbs)`, which clears the terminal and prints the title bar with a breadcrumb trail. Actions run through `repeat()`, which offers "Kjør på nytt" afterwards and catches `typer.Exit` and Ctrl+C.
+- The menu does no work of its own. It calls the same functions as the commands (`run_and_show`, `run_tests`, `run_all_tests`, `add_test_flow`, `debug_flow`, `create_day`), so a new feature should be a function that both a command and a menu entry call. Also add it to `help_screen()`.
+- Menus go through `select()` (questionary with `MENU_STYLE`; returns `None` on Ctrl+C).
+
+## Puzzle text
+
+- `puzzle_path()` looks in `DayN/partM.md` first and falls back to the older `Story/Puzzle_dayN_partM.md`.
+- `puzzle_panel()` renders it with `rich.markdown.Markdown`. A `--- Title ---` line (as pasted from the site) is turned into a heading. `day_title()` reads the puzzle name from the first line of part 1.
+- `show_long()` uses a pager when the text is taller than the terminal. Screens are at most `MAX_WIDTH` columns wide.
+- Tidying the markdown of a puzzle text (headings, lists, code blocks) is framework work and fine. Reasoning about its content is not.
 
 ## Debugging
 

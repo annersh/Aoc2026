@@ -6,14 +6,21 @@ The puzzle solutions in `DayN/` are written by me, a human. `main.py`, the runne
 
 Each day has a folder with `part1.py`, `part2.py`, `input.txt` and `test_input.txt`. Each part defines `solve(data)` and returns the answer. `INPUT = "lines"` (the default) passes the input as a list of lines, and `INPUT = "text"` passes it as one string.
 
+The easiest way in is the menu: run `python main.py` with no arguments. It clears the terminal, lists the days with their status, and lets you pick a day and then what to do with it: run on `input.txt`, run the tests, read the puzzle text, add a test, debug, and so on. Actions that can't run yet are greyed out with the reason (for example an empty `input.txt`). After a run you can press Enter to run again, which is handy while editing a solution. "Hjelp og kommandoer" in the menu lists the commands below.
+
 ```bash
 python main.py               # interactive menu
+python main.py read 5        # show the puzzle text for day 5 (read 5 1 for only part 1)
 python main.py run 1 2 -t    # day 1, part 2, test input
 python main.py test 2        # run the examples in Day2/tests.toml against their expected answers
 python main.py add-test 2    # paste a new example and its expected answers into tests.toml
 python main.py new 2         # create Day2/ from a template
 python main.py debug Day3/part1.py   # run one part without the spinner, for debugging
 ```
+
+### Puzzle text
+
+Paste the puzzle text into `DayN/part1.md` and `DayN/part2.md` (or use "Lim inn oppgavetekst" in the menu). It is rendered as markdown in the terminal, so headings, lists, `code` and fenced code blocks look right. Text pasted straight from the site also works: a `--- Day 5: Name ---` line becomes the heading. Long texts open in a pager (`q` to go back). Older texts in `Story/Puzzle_dayN_partM.md` are still found.
 
 ### Several solutions
 
